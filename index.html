@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HexNav — Indoor Building Navigation (Demo)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+            <polygon points="14,2 25,8.5 25,19.5 14,26 3,19.5 3,8.5" stroke="currentColor" stroke-width="2" fill="rgba(59,130,246,0.16)"/>
+            <circle cx="14" cy="14" r="3.5" fill="currentColor"/>
+            <path d="M14 6v4M14 18v4M7.5 10l3.5 2M17 16l3.5 2M20.5 10L17 12M11 16l-3.5 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1 id="building-name">HexCampus Demo</h1>
+          <span class="subtitle">3 Floors · Hex-Trapezium Wing · ~40 Rooms/Floor</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-locate" class="btn btn-ghost" title="Try current location (falls back to manual / QR indoors)">
+          <span class="icon">◎</span>
+          <span class="btn-label">My Location</span>
+        </button>
+        <button id="btn-view-mode" class="btn btn-ghost" title="Toggle 2D flat vs 2.5D tilted view">
+          <span class="icon">◫</span>
+          <span class="btn-label" id="view-mode-label">2D</span>
+        </button>
+        <button id="btn-qr" class="btn btn-ghost" title="QR code deep-link anchors">
+          <span class="icon">⊞</span>
+          <span class="btn-label">QR Anchors</span>
+        </button>
+        <button id="btn-editor" class="btn btn-ghost" title="Open Graph Editor to prepare real PDF floorplans">
+          <span class="icon">✎</span>
+          <span class="btn-label">Map Editor</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left Sidebar (Navigation Controls) -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sheet-handle-bar" id="sheet-handle-bar" aria-hidden="true"><span></span></div>
+        <!-- Route Planner Card -->
+        <section class="panel route-panel">
+          <div class="panel-header">
+            <h2>Find Route</h2>
+            <label class="switch-pill" title="Prefer elevators and avoid stairs">
+              <input type="checkbox" id="toggle-accessible" />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="switch-label">Lift only</span>
+            </label>
+          </div>
+
+          <div class="route-inputs">
+            <div class="input-group">
+              <span class="dot dot-start" aria-hidden="true"></span>
+              <input
+                type="text"
+                id="input-start"
+                placeholder="Start (room, lift, entrance...)"
+                autocomplete="off"
+                aria-label="Starting location"
+              />
+              <button class="icon-clear" id="clear-start" title="Clear start" hidden>×</button>
+              <div class="dropdown-results" id="dropdown-start" hidden></div>
+            </div>
+
+            <button id="btn-swap" class="swap-btn" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
+
+            <div class="input-group">
+              <span class="dot dot-end" aria-hidden="true"></span>
+              <input
+                type="text"
+                id="input-end"
+                placeholder="Destination (room, lab, cabin...)"
+                autocomplete="off"
+                aria-label="Destination"
+              />
+              <button class="icon-clear" id="clear-end" title="Clear destination" hidden>×</button>
+              <div class="dropdown-results" id="dropdown-end" hidden></div>
+            </div>
+          </div>
+
+          <div class="quick-actions">
+            <button id="btn-route" class="btn btn-primary">Show Directions</button>
+            <button id="btn-clear-route" class="btn btn-outline" hidden>Clear</button>
+          </div>
+
+          <div class="quick-chips" aria-label="Quick destinations">
+            <button class="chip" data-quick-type="restroom_m">Men's WC</button>
+            <button class="chip" data-quick-type="restroom_f">Women's WC</button>
+            <button class="chip" data-quick-type="elevator">Nearest Lift</button>
+            <button class="chip" data-quick-type="stairs">Nearest Stairs</button>
+            <button class="chip chip-accent" data-quick-demo="true">Demo Route</button>
+          </div>
+        </section>
+
+        <!-- Route Summary (Compact Overview in Sidebar) -->
+        <section id="directions-panel" class="panel directions-panel" hidden>
+          <div class="route-summary">
+            <div class="summary-stat">
+              <strong id="summary-distance">—</strong>
+              <span>distance</span>
+            </div>
+            <div class="summary-stat">
+              <strong id="summary-time">—</strong>
+              <span>walk time</span>
+            </div>
+            <div class="summary-stat">
+              <strong id="summary-steps">—</strong>
+              <span>steps</span>
+            </div>
+          </div>
+
+          <div class="panel-header" style="margin-bottom:6px">
+            <h2>Route Overview</h2>
+            <span class="muted-small">Use popup or ← → keys</span>
+          </div>
+          <div id="steps-list" class="steps-list"></div>
+        </section>
+
+        <!-- Legend & Search Stats (shown when no route is active) -->
+        <section id="legend-panel" class="panel legend-panel">
+          <div class="panel-header">
+            <h2>Room Types</h2>
+            <span id="room-count-badge" class="muted-small">—</span>
+          </div>
+          <div class="legend-grid">
+            <button class="legend-item" data-filter="classroom"><span class="swatch swatch-classroom"></span>Classroom</button>
+            <button class="legend-item" data-filter="cabin"><span class="swatch swatch-cabin"></span>Faculty Cabin</button>
+            <button class="legend-item" data-filter="office"><span class="swatch swatch-office"></span>Office</button>
+            <button class="legend-item" data-filter="restroom"><span class="swatch swatch-restroom"></span>Restroom</button>
+            <button class="legend-item" data-filter="elevator"><span class="swatch swatch-elevator"></span>Lift / Elevator</button>
+            <button class="legend-item" data-filter="stairs"><span class="swatch swatch-stairs"></span>Stairs</button>
+          </div>
+          <p class="hint-text">
+            Tip: Click any room on the map to set it as your <strong>Start</strong> or <strong>Destination</strong>. Use <strong>← / →</strong> keys to step through routes.
+          </p>
+        </section>
+
+        <!-- Dev Graph Editor Panel (hidden unless Editor mode active) -->
+        <section id="editor-panel" class="panel editor-panel" hidden>
+          <div class="panel-header">
+            <h2>Graph Editor (PDF Prep)</h2>
+            <button id="btn-close-editor" class="icon-close" title="Exit editor">×</button>
+          </div>
+          <p class="hint-text">
+            Use this when your real PDF arrives: upload a cleaned floor SVG/PNG, click to add nodes, connect edges, and export <code>building.json</code>.
+          </p>
+          <div class="editor-modes">
+            <button class="btn btn-sm active" data-editor-mode="node">Add Node</button>
+            <button class="btn btn-sm" data-editor-mode="edge">Connect Edge</button>
+            <button class="btn btn-sm" data-editor-mode="delete">Delete</button>
+          </div>
+          <div class="editor-field">
+            <label for="editor-node-type">New Node Type</label>
+            <select id="editor-node-type">
+              <option value="hallway">Hallway Waypoint</option>
+              <option value="classroom">Classroom</option>
+              <option value="cabin">Faculty Cabin</option>
+              <option value="office">Office</option>
+              <option value="restroom">Restroom</option>
+              <option value="elevator">Lift / Elevator</option>
+              <option value="stairs">Stairs</option>
+              <option value="entrance">Entrance</option>
+            </select>
+          </div>
+          <div class="editor-field">
+            <label for="editor-node-label">Label (optional)</label>
+            <input type="text" id="editor-node-label" placeholder="e.g. Room 204" />
+          </div>
+          <div class="editor-field">
+            <label for="editor-bg-upload">Overlay Real Floor SVG / Image</label>
+            <input type="file" id="editor-bg-upload" accept=".svg,.png,.jpg,.jpeg,.webp" />
+          </div>
+          <div class="editor-stats" id="editor-stats">0 nodes · 0 edges</div>
+          <div class="editor-actions">
+            <button id="btn-export-json" class="btn btn-primary btn-sm">Export JSON</button>
+            <button id="btn-import-json" class="btn btn-outline btn-sm">Import JSON</button>
+            <input type="file" id="editor-import-input" accept=".json" hidden />
+          </div>
+        </section>
+      </aside>
+
+      <!-- Map Viewport -->
+      <section class="map-viewport" id="map-viewport">
+        <!-- Sidebar Collapse / Expand Toggle Button -->
+        <button id="btn-sidebar-toggle" class="sidebar-toggle-btn" title="Toggle menu panel" aria-label="Toggle menu panel">
+          <span class="toggle-chevron" id="sidebar-toggle-icon">‹</span>
+          <span class="toggle-label-mobile">Route</span>
+        </button>
+
+        <!-- Floating Floor Switcher -->
+        <div class="floor-switcher" role="tablist" aria-label="Floor selector">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Subtle Architectural Compass Rose -->
+        <div class="compass-rose" aria-hidden="true" title="North">
+          <svg viewBox="0 0 44 44" width="38" height="38">
+            <circle cx="22" cy="22" r="19" fill="rgba(15,23,42,0.72)" stroke="rgba(148,163,184,0.28)" stroke-width="1"/>
+            <polygon points="22,6 26,22 22,19 18,22" fill="#38bdf8"/>
+            <polygon points="22,38 26,22 22,25 18,22" fill="rgba(148,163,184,0.35)"/>
+            <text x="22" y="16" text-anchor="middle" fill="#e2e8f0" font-size="6.5" font-weight="700">N</text>
+          </svg>
+        </div>
+
+        <!-- Floating Map Controls -->
+        <div class="map-controls">
+          <button id="btn-zoom-in" class="map-ctrl-btn" title="Zoom in">+</button>
+          <button id="btn-zoom-out" class="map-ctrl-btn" title="Zoom out">−</button>
+          <button id="btn-reset-view" class="map-ctrl-btn" title="Reset view">⌂</button>
+        </div>
+
+        <!-- Status Toast -->
+        <div id="toast" class="toast" hidden></div>
+
+        <!-- Floor Title Pill -->
+        <div class="floor-banner">
+          <span id="floor-banner-title">Ground Floor (G)</span>
+          <span id="floor-banner-meta">West Hex · Central Hub · South Hex</span>
+        </div>
+
+        <!-- SVG Stage (Supports 2D & 2.5D CSS Perspective) -->
+        <div class="svg-stage" id="svg-stage">
+          <svg id="floor-svg" viewBox="0 0 1000 840" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive floor plan">
+            <defs>
+              <pattern id="grid-pattern" width="40" height="40" patternUnits="userSpaceOnUse">
+                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1" />
+              </pattern>
+              <filter id="route-glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="4" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <rect width="1000" height="840" fill="url(#grid-pattern)" class="grid-bg" />
+            <g id="viewport-group">
+              <image id="editor-bg-image" href="" x="0" y="0" width="1000" height="840" opacity="0.55" hidden />
+              <g id="layer-base"></g>
+              <g id="layer-rooms"></g>
+              <g id="layer-bridges"></g>
+              <g id="layer-route"></g>
+              <g id="layer-graph-debug"></g>
+              <g id="layer-markers"></g>
+              <g id="layer-labels"></g>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Floating Instruction Popup on Map (Next/Prev right beside the route!) -->
+        <div id="floating-step-card" class="floating-step-card" hidden>
+          <div class="fsc-progress-track">
+            <div id="fsc-progress-fill" class="fsc-progress-fill"></div>
+          </div>
+          <div class="step-meta">
+            <span id="step-badge" class="step-badge">Step 1 of 1</span>
+            <div class="step-meta-right">
+              <span id="step-floor-tag" class="floor-tag">Floor G</span>
+              <button id="btn-close-step-card" class="fsc-close" title="Close directions" aria-label="Close directions">×</button>
+            </div>
+          </div>
+          <div class="step-content">
+            <div id="step-icon" class="step-icon">→</div>
+            <div style="min-width:0">
+              <p id="step-instruction" class="step-instruction">Start navigating</p>
+              <p id="step-sub" class="step-sub">Ground Floor</p>
+            </div>
+          </div>
+          <div class="step-controls">
+            <button id="btn-prev-step" class="btn btn-outline btn-sm">← Prev</button>
+            <button id="btn-next-step" class="btn btn-primary btn-sm">Next Step →</button>
+          </div>
+        </div>
+
+        <!-- Selected Room Popover -->
+        <div id="room-card" class="room-card" hidden>
+          <button id="room-card-close" class="icon-close" aria-label="Close room card">×</button>
+          <div class="room-card-header">
+            <span id="rc-type-badge" class="type-badge">Classroom</span>
+            <span id="rc-floor" class="muted-small">Floor G</span>
+          </div>
+          <h3 id="rc-title">Room G01</h3>
+          <p id="rc-meta" class="muted-small">West Hex Wing</p>
+          <div class="room-card-actions">
+            <button id="rc-set-start" class="btn btn-outline btn-sm">Start Here</button>
+            <button id="rc-set-end" class="btn btn-primary btn-sm">Navigate Here</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- QR Anchors Modal -->
+  <div id="qr-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2>QR Code Anchor Simulator</h2>
+        <button id="qr-modal-close" class="icon-close" aria-label="Close modal">×</button>
+      </div>
+      <p class="hint-text">
+        Indoors without GPS, print QR codes at key landmarks. Scanning opens this app directly at that node (e.g., <code>?from=F0_ENT_MAIN</code>).
+      </p>
+      <div id="qr-list" class="qr-list"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
+
