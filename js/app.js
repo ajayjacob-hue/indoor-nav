@@ -222,14 +222,9 @@ function updateStatsBadge() {
  * ========================================================= */
 function renderFloorSwitcher() {
   el.floorSwitcher.innerHTML = '';
-  const routeFloors = state.activeRoute
-    ? state.activeRoute.nodes.map((n) => n.floor)
-    : [];
-  const routeFloorSet = new Set(routeFloors);
-  const startFloor = routeFloors.length ? routeFloors[0] : null;
-  const endFloor = routeFloors.length ? routeFloors[routeFloors.length - 1] : null;
-  const isMultiFloor = routeFloorSet.size > 1;
-  el.floorSwitcher.classList.toggle('has-multi-route', isMultiFloor);
+  const routeFloors = new Set(
+    state.activeRoute ? state.activeRoute.nodes.map((n) => n.floor) : []
+  );
 
   // Render top floor first (2 -> 1 -> G) like an elevator panel
   const ordered = [...state.building.floors].sort((a, b) => b.level - a.level);
@@ -237,23 +232,11 @@ function renderFloorSwitcher() {
     const btn = document.createElement('button');
     btn.className = 'floor-btn';
     if (f.level === state.currentFloor) btn.classList.add('active');
-    if (routeFloorSet.has(f.level)) btn.classList.add('has-route');
-
-    let dirBadge = '';
-    if (isMultiFloor && startFloor !== null && endFloor !== null) {
-      const minF = Math.min(startFloor, endFloor);
-      const maxF = Math.max(startFloor, endFloor);
-      if (f.level >= minF && f.level <= maxF) {
-        btn.classList.add('in-route-path');
-        if (f.level === endFloor && endFloor !== startFloor) {
-          dirBadge = `<span class="route-dir-badge">${endFloor > startFloor ? '▲' : '▼'}</span>`;
-        }
-      }
-    }
+    if (routeFloors.has(f.level)) btn.classList.add('has-route');
 
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', f.level === state.currentFloor ? 'true' : 'false');
-    btn.innerHTML = `${dirBadge}<span>${f.code}</span><span class="fl-sub">${f.level === 0 ? 'GND' : 'FL ' + f.level}</span>`;
+    btn.innerHTML = `<span>${f.code}</span><span class="fl-sub">${f.level === 0 ? 'GND' : 'FL ' + f.level}</span>`;
     btn.addEventListener('click', () => {
       if (state.currentFloor !== f.level) {
         haptic(12);
@@ -423,7 +406,6 @@ function renderRouteOverlay() {
         .join(' ');
       el.layerRoute.appendChild(svgEl('path', { d, class: 'route-line-bg' }));
       el.layerRoute.appendChild(svgEl('path', { d, class: 'route-line-main' }));
-      el.layerRoute.appendChild(svgEl('path', { d, class: 'route-line-chevrons' }));
     }
 
     // Highlight active step segment in amber

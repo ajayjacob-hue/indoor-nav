@@ -1455,49 +1455,6 @@ code {
   grid-template-columns: 0.9fr 1.1fr 1.1fr;
 }
 
-/* Multi-floor vertical progress track on floor switcher */
-.floor-switcher.has-multi-route::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 22px;
-  bottom: 22px;
-  width: 3px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #f59e0b, #38bdf8);
-  opacity: 0.72;
-  pointer-events: none;
-}
-
-.floor-btn.in-route-path {
-  border-color: rgba(245, 158, 11, 0.45);
-}
-
-.floor-btn .route-dir-badge {
-  position: absolute;
-  left: -9px;
-  font-size: 9px;
-  color: #fbbf24;
-  font-weight: 800;
-}
-
-/* Animated directional chevrons flowing along route */
-.route-line-chevrons {
-  fill: none;
-  stroke: #e0f2fe;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 2 18;
-  animation: chevronFlow 0.9s linear infinite;
-  opacity: 0.92;
-}
-
-@keyframes chevronFlow {
-  from { stroke-dashoffset: 20; }
-  to { stroke-dashoffset: 0; }
-}
-
 /* Editor Floor Management */
 .editor-floor-mgmt {
   display: flex;
