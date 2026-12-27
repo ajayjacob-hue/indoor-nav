@@ -305,9 +305,6 @@ html, body {
 }
 
 #live-facing-cone {
-  transition: transform 0.08s linear;
-  transform-box: fill-box;
-  transform-origin: 0 0;
   pointer-events: none;
 }
 

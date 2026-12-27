@@ -39,7 +39,7 @@ const state = {
   recent: JSON.parse(localStorage.getItem('hexnav_recent') || '[]'),
   // Live phone compass state
   compassActive: false,
-  compassHeading: null, // degrees clockwise from North (0 = North, 90 = East)
+  compassHeading: null, // unwrapped continuous angle (never wraps 359 <-> 0)
   compassListener: null,
   compassEventName: null,
 };
@@ -1492,22 +1492,26 @@ function updateLiveConeDom() {
 }
 
 function handleDeviceOrientation(e) {
-  let heading = null;
+  let rawHeading = null;
   // iOS Safari provides direct magnetic compass heading
   if (typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading)) {
-    heading = e.webkitCompassHeading;
+    rawHeading = e.webkitCompassHeading;
   } else if (typeof e.alpha === 'number' && !Number.isNaN(e.alpha)) {
     // Android Chrome: alpha increases counter-clockwise from North
-    heading = (360 - e.alpha) % 360;
+    rawHeading = (360 - e.alpha) % 360;
   }
-  if (heading === null) return;
+  if (rawHeading === null) return;
 
-  // Smooth circular low-pass filter to reduce indoor magnetometer jitter
+  // Unwrapped circular low-pass filter: always takes shortest angular path
+  // and NEVER wraps across 359 <-> 0 (eliminates 360-degree spins completely)
   if (state.compassHeading === null) {
-    state.compassHeading = heading;
+    state.compassHeading = rawHeading;
   } else {
-    const diff = ((heading - state.compassHeading + 540) % 360) - 180;
-    state.compassHeading = (state.compassHeading + diff * 0.22 + 360) % 360;
+    const diff = ((rawHeading - state.compassHeading + 540) % 360) - 180;
+    // Ignore tiny sensor noise (< 0.4 deg) to keep cone rock-steady
+    if (Math.abs(diff) > 0.4) {
+      state.compassHeading += diff * 0.25;
+    }
   }
 
   updateLiveConeDom();

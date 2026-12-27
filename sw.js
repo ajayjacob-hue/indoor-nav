@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hexnav-v5';
+const CACHE_NAME = 'hexnav-v6';
 const ASSETS = [
   './',
   './index.html',
