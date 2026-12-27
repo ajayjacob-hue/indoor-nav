@@ -251,9 +251,6 @@
         <div class="svg-stage" id="svg-stage">
           <svg id="floor-svg" viewBox="0 0 1000 840" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive floor plan">
             <defs>
-              <pattern id="grid-pattern" width="40" height="40" patternUnits="userSpaceOnUse">
-                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="1" />
-              </pattern>
               <filter id="route-glow" x="-30%" y="-30%" width="160%" height="160%">
                 <feGaussianBlur stdDeviation="4" result="blur" />
                 <feMerge>
@@ -262,7 +259,6 @@
                 </feMerge>
               </filter>
             </defs>
-            <rect width="1000" height="840" fill="url(#grid-pattern)" class="grid-bg" />
             <g id="viewport-group">
               <image id="editor-bg-image" href="" x="0" y="0" width="1000" height="840" opacity="0.55" hidden />
               <g id="layer-base"></g>

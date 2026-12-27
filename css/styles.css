@@ -930,7 +930,12 @@ code {
 /* Map Viewport */
 .map-viewport {
   position: relative;
-  background: radial-gradient(circle at 50% 42%, #172033 0%, #0b1120 72%);
+  background-color: #0b1120;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.085) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.085) 1px, transparent 1px),
+    radial-gradient(circle at 50% 42%, #172033 0%, #0b1120 72%);
+  background-size: 36px 36px, 36px 36px, 100% 100%;
   overflow: hidden;
   display: flex;
   align-items: center;
