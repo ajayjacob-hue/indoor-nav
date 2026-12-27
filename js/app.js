@@ -37,6 +37,11 @@ const state = {
   // Persisted Favorites & Recents
   favorites: JSON.parse(localStorage.getItem('hexnav_favorites') || '[]'),
   recent: JSON.parse(localStorage.getItem('hexnav_recent') || '[]'),
+  // Live phone compass state
+  compassActive: false,
+  compassHeading: null, // degrees clockwise from North (0 = North, 90 = East)
+  compassListener: null,
+  compassEventName: null,
 };
 
 function haptic(pattern = 14) {
@@ -155,6 +160,10 @@ const el = {
   rcSetEnd: document.getElementById('rc-set-end'),
   toast: document.getElementById('toast'),
   btnLocate: document.getElementById('btn-locate'),
+  btnLiveCompass: document.getElementById('btn-live-compass'),
+  compassModeLabel: document.getElementById('compass-mode-label'),
+  editorNorthOffset: document.getElementById('editor-north-offset'),
+  editorNorthVal: document.getElementById('editor-north-val'),
   btnViewMode: document.getElementById('btn-view-mode'),
   viewModeLabel: document.getElementById('view-mode-label'),
   btnQr: document.getElementById('btn-qr'),
@@ -425,15 +434,20 @@ function renderRouteOverlay() {
       if (step.focusNode && step.focusNode.floor === fl) {
         const beaconG = svgEl('g', { id: 'user-beacon' });
         let headingDeg = -90;
-        if (stepNodes.length >= 2) {
+        if (state.compassActive && state.compassHeading !== null) {
+          headingDeg = getScreenConeAngle(state.compassHeading);
+        } else if (stepNodes.length >= 2) {
           const prev = stepNodes[stepNodes.length - 2];
           const curr = stepNodes[stepNodes.length - 1];
           headingDeg = (Math.atan2(curr.y - prev.y, curr.x - prev.x) * 180) / Math.PI;
         }
         beaconG.appendChild(
           svgEl('path', {
-            d: 'M 0 0 L 24 -12 A 26 26 0 0 1 24 12 Z',
-            fill: 'rgba(245, 158, 11, 0.28)',
+            id: 'live-facing-cone',
+            d: 'M 0 0 L 30 -15 A 33 33 0 0 1 30 15 Z',
+            fill: state.compassActive
+              ? 'rgba(56, 189, 248, 0.36)'
+              : 'rgba(245, 158, 11, 0.28)',
             transform: `rotate(${headingDeg.toFixed(1)})`,
           })
         );
@@ -462,8 +476,33 @@ function renderRouteOverlay() {
     }
   }
 
-  // Start Marker (Green)
+  // Start Marker (Green) + live facing cone when compass is on and no active route
   if (startNode && startNode.floor === fl) {
+    if (state.compassActive && !state.activeRoute) {
+      const coneAngle =
+        state.compassHeading !== null ? getScreenConeAngle(state.compassHeading) : -90;
+      const startG = svgEl('g', {
+        transform: `translate(${startNode.x} ${startNode.y})`,
+      });
+      startG.appendChild(
+        svgEl('path', {
+          id: 'live-facing-cone',
+          d: 'M 0 0 L 34 -17 A 38 38 0 0 1 34 17 Z',
+          fill: 'rgba(56, 189, 248, 0.38)',
+          transform: `rotate(${coneAngle.toFixed(1)})`,
+        })
+      );
+      startG.appendChild(
+        svgEl('circle', {
+          cx: 0,
+          cy: 0,
+          r: 13,
+          fill: 'rgba(56, 189, 248, 0.22)',
+          class: 'pulse-ring',
+        })
+      );
+      el.layerMarkers.appendChild(startG);
+    }
     el.layerMarkers.appendChild(
       svgEl('circle', {
         cx: startNode.x,
@@ -1434,6 +1473,122 @@ el.btnLocate.addEventListener('click', () => {
   );
 });
 
+/* =========================================================
+ * Live Phone Compass (DeviceOrientation API)
+ * ========================================================= */
+function getScreenConeAngle(compassHeadingDeg) {
+  // SVG angle 0 = East (right), -90 = North (up).
+  // Clockwise compass heading + building northOffsetDeg maps cleanly to SVG angle:
+  const offset = state.building.meta?.northOffsetDeg ?? 0;
+  return compassHeadingDeg + offset - 90;
+}
+
+function updateLiveConeDom() {
+  if (state.compassHeading === null) return;
+  const cone = document.getElementById('live-facing-cone');
+  if (!cone) return;
+  const angle = getScreenConeAngle(state.compassHeading);
+  cone.setAttribute('transform', `rotate(${angle.toFixed(1)})`);
+}
+
+function handleDeviceOrientation(e) {
+  let heading = null;
+  // iOS Safari provides direct magnetic compass heading
+  if (typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading)) {
+    heading = e.webkitCompassHeading;
+  } else if (typeof e.alpha === 'number' && !Number.isNaN(e.alpha)) {
+    // Android Chrome: alpha increases counter-clockwise from North
+    heading = (360 - e.alpha) % 360;
+  }
+  if (heading === null) return;
+
+  // Smooth circular low-pass filter to reduce indoor magnetometer jitter
+  if (state.compassHeading === null) {
+    state.compassHeading = heading;
+  } else {
+    const diff = ((heading - state.compassHeading + 540) % 360) - 180;
+    state.compassHeading = (state.compassHeading + diff * 0.22 + 360) % 360;
+  }
+
+  updateLiveConeDom();
+}
+
+function stopLiveCompass() {
+  if (state.compassListener && state.compassEventName) {
+    window.removeEventListener(state.compassEventName, state.compassListener, true);
+  }
+  state.compassListener = null;
+  state.compassEventName = null;
+  state.compassActive = false;
+  state.compassHeading = null;
+  el.btnLiveCompass?.classList.remove('active');
+  if (el.compassModeLabel) el.compassModeLabel.textContent = 'Compass';
+  renderRouteOverlay();
+}
+
+async function startLiveCompass() {
+  if (!('DeviceOrientationEvent' in window)) {
+    showToast('Compass sensor not available on this device. Try it on your phone!');
+    return;
+  }
+
+  // iOS 13+ requires an explicit user gesture permission request
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try {
+      const res = await DeviceOrientationEvent.requestPermission();
+      if (res !== 'granted') {
+        showToast('Compass permission denied — allow Motion & Orientation in browser settings.');
+        return;
+      }
+    } catch {
+      showToast('Could not request compass permission.');
+      return;
+    }
+  }
+
+  const eventName =
+    'ondeviceorientationabsolute' in window
+      ? 'deviceorientationabsolute'
+      : 'deviceorientation';
+
+  state.compassEventName = eventName;
+  state.compassListener = handleDeviceOrientation;
+  state.compassActive = true;
+  state.compassHeading = null;
+  window.addEventListener(eventName, handleDeviceOrientation, true);
+
+  el.btnLiveCompass?.classList.add('active');
+  if (el.compassModeLabel) el.compassModeLabel.textContent = 'Live';
+  haptic(16);
+  renderRouteOverlay();
+  showToast('Live compass ON — turn your phone to see your facing cone!', 2600);
+
+  // Friendly notice if desktop browser emits no sensor reading within 1.5s
+  setTimeout(() => {
+    if (state.compassActive && state.compassHeading === null) {
+      showToast('Waiting for compass sensor… (works best on phones; steel/lifts may add slight drift).', 3600);
+    }
+  }, 1500);
+}
+
+el.btnLiveCompass?.addEventListener('click', () => {
+  if (state.compassActive) {
+    stopLiveCompass();
+    showToast('Live compass OFF', 1400);
+  } else {
+    startLiveCompass();
+  }
+});
+
+// Building North Offset calibration slider inside Map Editor
+el.editorNorthOffset?.addEventListener('input', (e) => {
+  const deg = parseInt(e.target.value, 10) || 0;
+  if (!state.building.meta) state.building.meta = {};
+  state.building.meta.northOffsetDeg = deg;
+  if (el.editorNorthVal) el.editorNorthVal.textContent = `${deg}°`;
+  updateLiveConeDom();
+});
+
 el.btnViewMode.addEventListener('click', () => {
   state.isometric = !state.isometric;
   el.svgStage.classList.toggle('isometric', state.isometric);
@@ -1658,6 +1813,9 @@ function toggleEditor(open) {
     setSidebarCollapsed(false);
     updateEditorFloorSelect();
     updateEditorScaleReadout();
+    const northOff = state.building.meta?.northOffsetDeg ?? 0;
+    if (el.editorNorthOffset) el.editorNorthOffset.value = String(northOff);
+    if (el.editorNorthVal) el.editorNorthVal.textContent = `${northOff}°`;
     el.legendPanel.hidden = true;
     showToast('Editor mode: add nodes, link shafts, calibrate scale, or export JSON.', 3600);
   } else if (!state.activeRoute) {

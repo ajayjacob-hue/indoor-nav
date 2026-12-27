@@ -36,6 +36,10 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="btn-live-compass" class="btn btn-ghost" title="Toggle live phone compass facing direction">
+          <span class="icon">🧭</span>
+          <span class="btn-label" id="compass-mode-label">Compass</span>
+        </button>
         <button id="btn-locate" class="btn btn-ghost" title="Try current location (falls back to manual / QR indoors)">
           <span class="icon">◎</span>
           <span class="btn-label">My Location</span>
@@ -219,6 +223,10 @@
           <div class="editor-field">
             <label for="editor-node-label">Label (optional)</label>
             <input type="text" id="editor-node-label" placeholder="e.g. Room 204" />
+          </div>
+          <div class="editor-field">
+            <label for="editor-north-offset">Building North Offset: <strong id="editor-north-val">0°</strong></label>
+            <input type="range" id="editor-north-offset" min="-180" max="180" step="1" value="0" />
           </div>
           <div class="editor-field">
             <label for="editor-bg-upload">Overlay Real Floor SVG / Image</label>
