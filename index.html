@@ -49,6 +49,9 @@
 
     <!-- Main Workspace -->
     <main class="workspace">
+      <!-- Mobile Sheet Backdrop (tap outside to close bottom sheet) -->
+      <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+
       <!-- Left Sidebar (Navigation Controls) -->
       <aside id="sidebar" class="sidebar">
         <div class="sheet-handle-bar" id="sheet-handle-bar" aria-hidden="true"><span></span></div>
@@ -219,9 +222,12 @@
 
         <!-- Floating Map Controls -->
         <div class="map-controls">
-          <button id="btn-zoom-in" class="map-ctrl-btn" title="Zoom in">+</button>
-          <button id="btn-zoom-out" class="map-ctrl-btn" title="Zoom out">−</button>
-          <button id="btn-reset-view" class="map-ctrl-btn" title="Reset view">⌂</button>
+          <button id="btn-zoom-in" class="map-ctrl-btn" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="btn-zoom-out" class="map-ctrl-btn" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="btn-reset-view" class="map-ctrl-btn" title="Reset view & north" aria-label="Reset view">⌂</button>
+          <button id="btn-compass-reset" class="map-ctrl-btn compass-btn" title="Reset map to North-up" aria-label="Reset map to North-up" hidden>
+            <span id="compass-needle" class="compass-needle">↑</span>
+          </button>
         </div>
 
         <!-- Status Toast -->

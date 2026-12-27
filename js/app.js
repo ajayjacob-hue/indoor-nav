@@ -15,10 +15,13 @@ const state = {
   typeFilter: null,
   selectedRoomId: null,
   isometric: false,
-  // Pan / Zoom transform
+  // Pan / Zoom / Heading-Up Camera transform
+  camX: 500,
+  camY: 420,
   panX: 0,
   panY: 0,
   scale: 1,
+  rotation: 0,
   dragging: false,
   dragMoved: false,
   dragStartX: 0,
@@ -90,6 +93,9 @@ const el = {
   btnSidebarToggle: document.getElementById('btn-sidebar-toggle'),
   sidebarToggleIcon: document.getElementById('sidebar-toggle-icon'),
   sheetHandleBar: document.getElementById('sheet-handle-bar'),
+  sheetBackdrop: document.getElementById('sheet-backdrop'),
+  btnCompassReset: document.getElementById('btn-compass-reset'),
+  compassNeedle: document.getElementById('compass-needle'),
   roomCard: document.getElementById('room-card'),
   roomCardClose: document.getElementById('room-card-close'),
   rcTypeBadge: document.getElementById('rc-type-badge'),
@@ -278,7 +284,18 @@ function renderFloorPlan() {
     });
     el.layerRooms.appendChild(poly);
 
-    // Room labels
+    // Room labels (counter-rotated so text always stays upright when map rotates!)
+    const rotTransform =
+      Math.abs(state.rotation) > 0.5
+        ? `rotate(${(-state.rotation).toFixed(2)} ${room.cx} ${room.cy})`
+        : '';
+    const labelGroup = svgEl('g', {
+      class: 'upright-label',
+      'data-cx': room.cx,
+      'data-cy': room.cy,
+      transform: rotTransform,
+    });
+
     const t = svgEl('text', {
       x: room.cx,
       y: room.sub ? room.cy - 3.5 : room.cy,
@@ -288,7 +305,7 @@ function renderFloorPlan() {
     if (state.typeFilter && room.type !== state.typeFilter) {
       t.setAttribute('opacity', '0.28');
     }
-    el.layerLabels.appendChild(t);
+    labelGroup.appendChild(t);
 
     if (room.sub) {
       const sub = svgEl('text', {
@@ -300,8 +317,9 @@ function renderFloorPlan() {
       if (state.typeFilter && room.type !== state.typeFilter) {
         sub.setAttribute('opacity', '0.24');
       }
-      el.layerLabels.appendChild(sub);
+      labelGroup.appendChild(sub);
     }
+    el.layerLabels.appendChild(labelGroup);
   }
 }
 
@@ -462,31 +480,101 @@ function renderAll() {
 }
 
 /* =========================================================
- * Pan & Zoom
+ * Pan, Zoom & Heading-Up Camera Controller
  * ========================================================= */
-function applyTransform() {
+function applyTransform(animate = false) {
+  el.vpGroup.classList.toggle('camera-animate', animate);
   el.vpGroup.setAttribute(
     'transform',
-    `translate(${state.panX} ${state.panY}) scale(${state.scale})`
+    `translate(${(500 + state.panX).toFixed(1)} ${(420 + state.panY).toFixed(1)}) rotate(${state.rotation.toFixed(2)}) scale(${state.scale.toFixed(3)}) translate(${(-state.camX).toFixed(1)} ${(-state.camY).toFixed(1)})`
   );
+
+  // Keep room labels upright when the map rotates
+  const labelRot = Math.abs(state.rotation) > 0.5 ? -state.rotation : 0;
+  el.layerLabels.querySelectorAll('.upright-label').forEach((g) => {
+    const cx = g.getAttribute('data-cx');
+    const cy = g.getAttribute('data-cy');
+    g.setAttribute('transform', labelRot ? `rotate(${labelRot.toFixed(2)} ${cx} ${cy})` : '');
+  });
+
+  // Update compass reset button visibility & needle
+  const isRotated = Math.abs(state.rotation) > 2;
+  if (el.btnCompassReset) {
+    el.btnCompassReset.hidden = !isRotated;
+  }
+  if (el.compassNeedle) {
+    el.compassNeedle.style.transform = `rotate(${state.rotation.toFixed(1)}deg)`;
+  }
 }
 
-function resetView() {
+function resetView(animate = true) {
+  state.camX = 500;
+  state.camY = 420;
   state.panX = 0;
   state.panY = 0;
   state.scale = 1;
-  applyTransform();
+  state.rotation = 0;
+  applyTransform(animate);
+}
+
+/**
+ * Shortest signed angular delta so rotation never spins the long way around.
+ */
+function shortestAngle(currentDeg, targetDeg) {
+  let diff = ((targetDeg - currentDeg + 540) % 360) - 180;
+  return currentDeg + diff;
+}
+
+/**
+ * Smoothly pan, zoom, and rotate the map so the active step's marker is
+ * always visible (above the floating popup) and direction of travel points UP.
+ */
+function focusCameraOnStep(step) {
+  if (!step || !step.focusNode) return;
+  const fl = step.floor;
+  const segNodes = step.nodeIds
+    .map((id) => getNodeById(id))
+    .filter((n) => n && n.floor === fl);
+
+  // Default target is the active marker node
+  let targetX = step.focusNode.x;
+  let targetY = step.focusNode.y;
+  let targetScale = window.innerWidth <= 860 ? 1.85 : 1.55;
+  let targetRot = 0;
+
+  if (segNodes.length >= 2) {
+    const a = segNodes[0];
+    const b = segNodes[segNodes.length - 1];
+    // Frame the midpoint so both start & end of this step are clearly visible
+    targetX = (a.x + b.x) / 2;
+    targetY = (a.y + b.y) / 2;
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+
+    // Compute heading angle so vector (a -> b) points straight UP (-90 deg)
+    const angleDeg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+    targetRot = shortestAngle(state.rotation, -90 - angleDeg);
+
+    // Choose comfortable zoom so the whole active step fits cleanly on screen
+    const fitScale = (window.innerWidth <= 860 ? 440 : 520) / Math.max(180, segLen + 120);
+    targetScale = Math.max(1.15, Math.min(2.1, fitScale));
+  } else {
+    // Arrival or start marker: gently zoom in on it, upright north
+    targetRot = shortestAngle(state.rotation, 0);
+  }
+
+  state.camX = targetX;
+  state.camY = targetY;
+  // Offset slightly upward so the marker stays nicely clear of the bottom floating popup!
+  state.panX = 0;
+  state.panY = window.innerWidth <= 860 ? -90 : -40;
+  state.scale = targetScale;
+  state.rotation = targetRot;
+  applyTransform(true);
 }
 
 function zoomAt(factor) {
-  const cx = 500;
-  const cy = 420;
-  const newScale = Math.max(0.55, Math.min(3.5, state.scale * factor));
-  const ratio = newScale / state.scale;
-  state.panX = cx - (cx - state.panX) * ratio;
-  state.panY = cy - (cy - state.panY) * ratio;
-  state.scale = newScale;
-  applyTransform();
+  state.scale = Math.max(0.55, Math.min(3.5, state.scale * factor));
+  applyTransform(false);
 }
 
 function screenToSvgCoords(clientX, clientY) {
@@ -576,7 +664,11 @@ el.viewport.addEventListener('touchend', () => {
 
 el.btnZoomIn.addEventListener('click', () => zoomAt(1.22));
 el.btnZoomOut.addEventListener('click', () => zoomAt(0.82));
-el.btnResetView.addEventListener('click', resetView);
+el.btnResetView.addEventListener('click', () => resetView(true));
+el.btnCompassReset?.addEventListener('click', () => {
+  state.rotation = shortestAngle(state.rotation, 0);
+  applyTransform(true);
+});
 
 /* =========================================================
  * Room Popover & Search Dropdowns
@@ -592,15 +684,111 @@ function setSidebarCollapsed(collapsed) {
   if (el.sidebarToggleIcon) {
     el.sidebarToggleIcon.textContent = collapsed ? '›' : '‹';
   }
+  const sidebarEl = document.getElementById('sidebar');
+  if (sidebarEl) {
+    sidebarEl.style.transform = '';
+    sidebarEl.classList.remove('sheet-dragging');
+  }
+  if (el.sheetBackdrop) {
+    const showBackdrop = !collapsed && window.innerWidth <= 860;
+    el.sheetBackdrop.hidden = !showBackdrop;
+    el.sheetBackdrop.style.opacity = '';
+  }
 }
 
 el.btnSidebarToggle.addEventListener('click', () => {
   setSidebarCollapsed(!state.sidebarCollapsed);
 });
 
-el.sheetHandleBar?.addEventListener('click', () => {
+el.sheetBackdrop?.addEventListener('click', () => {
   setSidebarCollapsed(true);
 });
+
+// Touch swipe-down gesture to smoothly dismiss mobile bottom sheet
+(() => {
+  const sidebarEl = document.getElementById('sidebar');
+  if (!sidebarEl) return;
+
+  let startY = 0;
+  let startTime = 0;
+  let curDy = 0;
+  let draggingSheet = false;
+  let startedOnHandle = false;
+
+  const beginDrag = (clientY, fromHandle) => {
+    if (window.innerWidth > 860 || state.sidebarCollapsed) return;
+    if (!fromHandle && sidebarEl.scrollTop > 2) return;
+    startY = clientY;
+    startTime = performance.now();
+    curDy = 0;
+    draggingSheet = true;
+    startedOnHandle = fromHandle;
+    sidebarEl.classList.add('sheet-dragging');
+  };
+
+  const moveDrag = (clientY, e) => {
+    if (!draggingSheet) return;
+    const dy = clientY - startY;
+    if (dy <= 0) {
+      curDy = 0;
+      sidebarEl.style.transform = 'translateY(0)';
+      return;
+    }
+    curDy = dy;
+    if (e && e.cancelable) e.preventDefault();
+    sidebarEl.style.transform = `translateY(${dy}px)`;
+    if (el.sheetBackdrop) {
+      const fade = Math.max(0.1, 1 - dy / 340);
+      el.sheetBackdrop.style.opacity = String(fade);
+    }
+  };
+
+  const endDrag = () => {
+    if (!draggingSheet) return;
+    draggingSheet = false;
+    sidebarEl.classList.remove('sheet-dragging');
+    const elapsed = Math.max(1, performance.now() - startTime);
+    const velocity = curDy / elapsed; // px/ms
+
+    // Close if dragged down > 75px, fast flick down, or quick tap on handle bar
+    if (curDy > 75 || velocity > 0.45 || (startedOnHandle && curDy < 6 && elapsed < 220)) {
+      setSidebarCollapsed(true);
+    } else {
+      sidebarEl.style.transform = '';
+      if (el.sheetBackdrop) el.sheetBackdrop.style.opacity = '';
+    }
+    curDy = 0;
+  };
+
+  // Handle bar supports both touch and mouse/pointer drag
+  el.sheetHandleBar?.addEventListener('pointerdown', (e) => {
+    beginDrag(e.clientY, true);
+    el.sheetHandleBar.setPointerCapture?.(e.pointerId);
+  });
+  el.sheetHandleBar?.addEventListener('pointermove', (e) => moveDrag(e.clientY, e));
+  el.sheetHandleBar?.addEventListener('pointerup', endDrag);
+  el.sheetHandleBar?.addEventListener('pointercancel', endDrag);
+
+  // Entire sheet supports swipe-down when scrolled to the top
+  sidebarEl.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length === 1 && !e.target.closest('#sheet-handle-bar')) {
+        beginDrag(e.touches[0].clientY, false);
+      }
+    },
+    { passive: true }
+  );
+  sidebarEl.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length === 1) moveDrag(e.touches[0].clientY, e);
+    },
+    { passive: false }
+  );
+  sidebarEl.addEventListener('touchend', endDrag);
+  sidebarEl.addEventListener('touchcancel', endDrag);
+})();
 
 function triggerFloorAnim() {
   el.svg.classList.remove('floor-enter');
@@ -839,6 +1027,7 @@ function goToStep(index) {
   });
 
   renderAll();
+  focusCameraOnStep(step);
 }
 
 function clearRoute() {
@@ -849,6 +1038,7 @@ function clearRoute() {
   el.legendPanel.hidden = false;
   el.btnClearRoute.hidden = true;
   syncBottomCardState();
+  resetView(true);
   renderAll();
 }
 
