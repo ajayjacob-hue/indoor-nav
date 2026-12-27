@@ -525,9 +525,26 @@ function shortestAngle(currentDeg, targetDeg) {
   return currentDeg + diff;
 }
 
+function focusOnNode(node, animate = true, customScale = null) {
+  if (!node) {
+    resetView(animate);
+    return;
+  }
+  const isMobile = window.innerWidth <= 860;
+  state.camX = node.x;
+  state.camY = node.y;
+  state.panX = 0;
+  // Slightly lift camera upward on phones when a bottom card is showing
+  const hasCard = !el.floatingStepCard.hidden || !el.roomCard.hidden;
+  state.panY = isMobile ? (hasCard ? -90 : -15) : -10;
+  state.scale = customScale ?? (isMobile ? 2.05 : 1.7);
+  state.rotation = shortestAngle(state.rotation, 0);
+  applyTransform(animate);
+}
+
 /**
- * Smoothly pan, zoom, and rotate the map so the active step's marker is
- * always visible (above the floating popup) and direction of travel points UP.
+ * Keep a steady close-up follow camera centered on where the user currently is,
+ * never zooming way out on long segments, with heading-up rotation straight UP.
  */
 function focusCameraOnStep(step) {
   if (!step || !step.focusNode) return;
@@ -536,40 +553,51 @@ function focusCameraOnStep(step) {
     .map((id) => getNodeById(id))
     .filter((n) => n && n.floor === fl);
 
-  // Default target is the active marker node
-  let targetX = step.focusNode.x;
-  let targetY = step.focusNode.y;
-  let targetScale = window.innerWidth <= 860 ? 1.85 : 1.55;
-  let targetRot = 0;
+  const isMobile = window.innerWidth <= 860;
+  // Always keep camera focused on the active marker/user position at a steady zoom
+  const targetX = step.focusNode.x;
+  const targetY = step.focusNode.y;
+  const targetScale = isMobile ? 1.95 : 1.65;
+  let targetRot = shortestAngle(state.rotation, 0);
 
   if (segNodes.length >= 2) {
     const a = segNodes[0];
     const b = segNodes[segNodes.length - 1];
-    // Frame the midpoint so both start & end of this step are clearly visible
-    targetX = (a.x + b.x) / 2;
-    targetY = (a.y + b.y) / 2;
-    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-
     // Compute heading angle so vector (a -> b) points straight UP (-90 deg)
     const angleDeg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
     targetRot = shortestAngle(state.rotation, -90 - angleDeg);
-
-    // Choose comfortable zoom so the whole active step fits cleanly on screen
-    const fitScale = (window.innerWidth <= 860 ? 440 : 520) / Math.max(180, segLen + 120);
-    targetScale = Math.max(1.15, Math.min(2.1, fitScale));
-  } else {
-    // Arrival or start marker: gently zoom in on it, upright north
-    targetRot = shortestAngle(state.rotation, 0);
   }
 
   state.camX = targetX;
   state.camY = targetY;
-  // Offset slightly upward so the marker stays nicely clear of the bottom floating popup!
   state.panX = 0;
-  state.panY = window.innerWidth <= 860 ? -90 : -40;
+  // Offset upward so the active marker always stays clear of the floating bottom popup
+  state.panY = isMobile ? -95 : -45;
   state.scale = targetScale;
   state.rotation = targetRot;
   applyTransform(true);
+}
+
+function refocusCurrentLocation() {
+  const activeStep = state.activeRoute?.steps?.[state.activeStepIndex];
+  const targetNode =
+    activeStep?.focusNode || (state.startId ? getNodeById(state.startId) : null);
+
+  if (targetNode) {
+    if (targetNode.floor !== state.currentFloor) {
+      state.currentFloor = targetNode.floor;
+      triggerFloorAnim();
+      renderAll();
+    }
+    if (activeStep) {
+      focusCameraOnStep(activeStep);
+    } else {
+      focusOnNode(targetNode, true);
+    }
+    showToast(`Refocused on ${targetNode.label || 'current location'}`, 1600);
+  } else {
+    resetView(true);
+  }
 }
 
 function zoomAt(factor) {
@@ -664,7 +692,7 @@ el.viewport.addEventListener('touchend', () => {
 
 el.btnZoomIn.addEventListener('click', () => zoomAt(1.22));
 el.btnZoomOut.addEventListener('click', () => zoomAt(0.82));
-el.btnResetView.addEventListener('click', () => resetView(true));
+el.btnResetView.addEventListener('click', refocusCurrentLocation);
 el.btnCompassReset?.addEventListener('click', () => {
   state.rotation = shortestAngle(state.rotation, 0);
   applyTransform(true);
@@ -1038,8 +1066,10 @@ function clearRoute() {
   el.legendPanel.hidden = false;
   el.btnClearRoute.hidden = true;
   syncBottomCardState();
-  resetView(true);
   renderAll();
+  const focus = state.startId ? getNodeById(state.startId) : null;
+  if (focus) focusOnNode(focus, true);
+  else resetView(true);
 }
 
 el.btnRoute.addEventListener('click', computeAndRenderRoute);
@@ -1382,7 +1412,19 @@ function init() {
 
   syncBottomCardState();
   renderAll();
+  // Focus immediately on the user's current location (or Main Entrance by default)
+  const startNode = state.startId ? getNodeById(state.startId) : null;
+  if (!state.activeRoute && startNode) {
+    focusOnNode(startNode, false);
+  }
 }
 
 init();
+
+// Register Service Worker for installable PWA & offline support
+if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
 
