@@ -537,7 +537,7 @@ function focusOnNode(node, animate = true, customScale = null) {
   // Slightly lift camera upward on phones when a bottom card is showing
   const hasCard = !el.floatingStepCard.hidden || !el.roomCard.hidden;
   state.panY = isMobile ? (hasCard ? -90 : -15) : -10;
-  state.scale = customScale ?? (isMobile ? 2.05 : 1.7);
+  state.scale = customScale ?? (isMobile ? 3.15 : 2.35);
   state.rotation = shortestAngle(state.rotation, 0);
   applyTransform(animate);
 }
@@ -557,7 +557,7 @@ function focusCameraOnStep(step) {
   // Always keep camera focused on the active marker/user position at a steady zoom
   const targetX = step.focusNode.x;
   const targetY = step.focusNode.y;
-  const targetScale = isMobile ? 1.95 : 1.65;
+  const targetScale = isMobile ? 3.0 : 2.25;
   let targetRot = shortestAngle(state.rotation, 0);
 
   if (segNodes.length >= 2) {
@@ -601,7 +601,7 @@ function refocusCurrentLocation() {
 }
 
 function zoomAt(factor) {
-  state.scale = Math.max(0.55, Math.min(3.5, state.scale * factor));
+  state.scale = Math.max(0.55, Math.min(5.0, state.scale * factor));
   applyTransform(false);
 }
 
