@@ -28,10 +28,36 @@ const state = {
   dragStartY: 0,
   // Dev Graph Editor state
   editorOpen: false,
-  editorMode: 'node', // 'node' | 'edge' | 'delete'
+  editorMode: 'node', // 'node' | 'edge' | 'vertical' | 'calibrate' | 'delete'
   editorEdgeFrom: null,
+  editorHistory: [],
+  calibratePt1: null,
   sidebarCollapsed: false,
+  offCenter: false,
+  // Persisted Favorites & Recents
+  favorites: JSON.parse(localStorage.getItem('hexnav_favorites') || '[]'),
+  recent: JSON.parse(localStorage.getItem('hexnav_recent') || '[]'),
 };
+
+function haptic(pattern = 14) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  } catch {}
+}
+
+function saveLocalLists() {
+  try {
+    localStorage.setItem('hexnav_favorites', JSON.stringify(state.favorites));
+    localStorage.setItem('hexnav_recent', JSON.stringify(state.recent));
+  } catch {}
+}
+
+function pushRecent(nodeId) {
+  if (!nodeId) return;
+  state.recent = [nodeId, ...state.recent.filter((id) => id !== nodeId)].slice(0, 5);
+  saveLocalLists();
+  renderSavedRooms();
+}
 
 const TYPE_LABELS = {
   classroom: 'Classroom',
@@ -96,6 +122,29 @@ const el = {
   sheetBackdrop: document.getElementById('sheet-backdrop'),
   btnCompassReset: document.getElementById('btn-compass-reset'),
   compassNeedle: document.getElementById('compass-needle'),
+  btnRecenter: document.getElementById('btn-recenter'),
+  btnShareRoute: document.getElementById('btn-share-route'),
+  btnReverseRoute: document.getElementById('btn-reverse-route'),
+  stepControlsBar: document.getElementById('step-controls-bar'),
+  rcFavBtn: document.getElementById('rc-fav-btn'),
+  savedRoomsSection: document.getElementById('saved-rooms-section'),
+  favoritesRow: document.getElementById('favorites-row'),
+  favoritesChips: document.getElementById('favorites-chips'),
+  recentRow: document.getElementById('recent-row'),
+  recentChips: document.getElementById('recent-chips'),
+  btnScanQr: document.getElementById('btn-scan-qr'),
+  btnOpenScannerFromModal: document.getElementById('btn-open-scanner-from-modal'),
+  btnPrintQrs: document.getElementById('btn-print-qrs'),
+  scannerModal: document.getElementById('scanner-modal'),
+  scannerModalClose: document.getElementById('scanner-modal-close'),
+  scannerVideo: document.getElementById('scanner-video'),
+  scannerStatus: document.getElementById('scanner-status'),
+  btnEditorUndo: document.getElementById('btn-editor-undo'),
+  btnAddFloor: document.getElementById('btn-add-floor'),
+  btnDelFloor: document.getElementById('btn-del-floor'),
+  editorScaleReadout: document.getElementById('editor-scale-readout'),
+  editorVerticalOpts: document.getElementById('editor-vertical-opts'),
+  editorTargetFloor: document.getElementById('editor-target-floor'),
   roomCard: document.getElementById('room-card'),
   roomCardClose: document.getElementById('room-card-close'),
   rcTypeBadge: document.getElementById('rc-type-badge'),
@@ -173,9 +222,14 @@ function updateStatsBadge() {
  * ========================================================= */
 function renderFloorSwitcher() {
   el.floorSwitcher.innerHTML = '';
-  const routeFloors = new Set(
-    state.activeRoute ? state.activeRoute.nodes.map((n) => n.floor) : []
-  );
+  const routeFloors = state.activeRoute
+    ? state.activeRoute.nodes.map((n) => n.floor)
+    : [];
+  const routeFloorSet = new Set(routeFloors);
+  const startFloor = routeFloors.length ? routeFloors[0] : null;
+  const endFloor = routeFloors.length ? routeFloors[routeFloors.length - 1] : null;
+  const isMultiFloor = routeFloorSet.size > 1;
+  el.floorSwitcher.classList.toggle('has-multi-route', isMultiFloor);
 
   // Render top floor first (2 -> 1 -> G) like an elevator panel
   const ordered = [...state.building.floors].sort((a, b) => b.level - a.level);
@@ -183,12 +237,26 @@ function renderFloorSwitcher() {
     const btn = document.createElement('button');
     btn.className = 'floor-btn';
     if (f.level === state.currentFloor) btn.classList.add('active');
-    if (routeFloors.has(f.level)) btn.classList.add('has-route');
+    if (routeFloorSet.has(f.level)) btn.classList.add('has-route');
+
+    let dirBadge = '';
+    if (isMultiFloor && startFloor !== null && endFloor !== null) {
+      const minF = Math.min(startFloor, endFloor);
+      const maxF = Math.max(startFloor, endFloor);
+      if (f.level >= minF && f.level <= maxF) {
+        btn.classList.add('in-route-path');
+        if (f.level === endFloor && endFloor !== startFloor) {
+          dirBadge = `<span class="route-dir-badge">${endFloor > startFloor ? '▲' : '▼'}</span>`;
+        }
+      }
+    }
+
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', f.level === state.currentFloor ? 'true' : 'false');
-    btn.innerHTML = `<span>${f.code}</span><span class="fl-sub">${f.level === 0 ? 'GND' : 'FL ' + f.level}</span>`;
+    btn.innerHTML = `${dirBadge}<span>${f.code}</span><span class="fl-sub">${f.level === 0 ? 'GND' : 'FL ' + f.level}</span>`;
     btn.addEventListener('click', () => {
       if (state.currentFloor !== f.level) {
+        haptic(12);
         state.currentFloor = f.level;
         triggerFloorAnim();
         renderAll();
@@ -355,6 +423,7 @@ function renderRouteOverlay() {
         .join(' ');
       el.layerRoute.appendChild(svgEl('path', { d, class: 'route-line-bg' }));
       el.layerRoute.appendChild(svgEl('path', { d, class: 'route-line-main' }));
+      el.layerRoute.appendChild(svgEl('path', { d, class: 'route-line-chevrons' }));
     }
 
     // Highlight active step segment in amber
@@ -370,28 +439,43 @@ function renderRouteOverlay() {
         el.layerRoute.appendChild(svgEl('path', { d: dActive, class: 'route-line-active' }));
       }
 
-      // Pulsing "You are here" marker for the current step
+      // Smoothly gliding "You are here" beacon with facing cone
       if (step.focusNode && step.focusNode.floor === fl) {
-        const p = step.focusNode;
-        el.layerMarkers.appendChild(
+        const beaconG = svgEl('g', { id: 'user-beacon' });
+        let headingDeg = -90;
+        if (stepNodes.length >= 2) {
+          const prev = stepNodes[stepNodes.length - 2];
+          const curr = stepNodes[stepNodes.length - 1];
+          headingDeg = (Math.atan2(curr.y - prev.y, curr.x - prev.x) * 180) / Math.PI;
+        }
+        beaconG.appendChild(
+          svgEl('path', {
+            d: 'M 0 0 L 24 -12 A 26 26 0 0 1 24 12 Z',
+            fill: 'rgba(245, 158, 11, 0.28)',
+            transform: `rotate(${headingDeg.toFixed(1)})`,
+          })
+        );
+        beaconG.appendChild(
           svgEl('circle', {
-            cx: p.x,
-            cy: p.y,
+            cx: 0,
+            cy: 0,
             r: 12,
             fill: 'rgba(245, 158, 11, 0.35)',
             class: 'pulse-ring',
           })
         );
-        el.layerMarkers.appendChild(
+        beaconG.appendChild(
           svgEl('circle', {
-            cx: p.x,
-            cy: p.y,
+            cx: 0,
+            cy: 0,
             r: 6.5,
             fill: '#f59e0b',
             stroke: '#fff',
             'stroke-width': 2.2,
           })
         );
+        beaconG.setAttribute('transform', `translate(${step.focusNode.x} ${step.focusNode.y})`);
+        el.layerMarkers.appendChild(beaconG);
       }
     }
   }
@@ -575,6 +659,7 @@ function focusCameraOnStep(step) {
   state.panY = isMobile ? -95 : -45;
   state.scale = targetScale;
   state.rotation = targetRot;
+  setOffCenter(false);
   applyTransform(true);
 }
 
@@ -629,7 +714,10 @@ window.addEventListener('pointermove', (e) => {
   if (!state.dragging) return;
   const dx = e.clientX - state.dragStartX;
   const dy = e.clientY - state.dragStartY;
-  if (Math.hypot(dx, dy) > 3) state.dragMoved = true;
+  if (Math.hypot(dx, dy) > 3) {
+    state.dragMoved = true;
+    if (state.activeRoute) setOffCenter(true);
+  }
   state.dragStartX = e.clientX;
   state.dragStartY = e.clientY;
   // Convert screen px delta to SVG viewBox units roughly
@@ -818,11 +906,123 @@ el.sheetBackdrop?.addEventListener('click', () => {
   sidebarEl.addEventListener('touchcancel', endDrag);
 })();
 
+function setOffCenter(flag) {
+  state.offCenter = flag;
+  if (el.btnRecenter) {
+    el.btnRecenter.hidden = !(flag && state.activeRoute);
+  }
+}
+
+el.btnRecenter?.addEventListener('click', () => {
+  haptic(14);
+  refocusCurrentLocation();
+});
+
+let beaconAnimId = null;
+function animateBeaconAlongStep(step) {
+  if (beaconAnimId) cancelAnimationFrame(beaconAnimId);
+  if (!step) return;
+  const beacon = document.getElementById('user-beacon');
+  if (!beacon) return;
+
+  const pts = step.nodeIds
+    .map((id) => getNodeById(id))
+    .filter((n) => n && n.floor === state.currentFloor);
+  if (pts.length < 2) return;
+
+  // Build cumulative arc lengths along polyline
+  const lengths = [0];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    lengths.push(total);
+  }
+  if (total < 1) return;
+
+  const duration = Math.min(820, Math.max(360, total * 2.2));
+  const start = performance.now();
+
+  const tick = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    // Ease out cubic
+    const eased = 1 - Math.pow(1 - t, 3);
+    const targetDist = eased * total;
+
+    let segIdx = 0;
+    while (segIdx < lengths.length - 2 && lengths[segIdx + 1] < targetDist) {
+      segIdx++;
+    }
+    const segLen = Math.max(0.001, lengths[segIdx + 1] - lengths[segIdx]);
+    const localT = (targetDist - lengths[segIdx]) / segLen;
+    const x = pts[segIdx].x + (pts[segIdx + 1].x - pts[segIdx].x) * localT;
+    const y = pts[segIdx].y + (pts[segIdx + 1].y - pts[segIdx].y) * localT;
+    beacon.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+
+    if (t < 1) beaconAnimId = requestAnimationFrame(tick);
+  };
+
+  beaconAnimId = requestAnimationFrame(tick);
+}
+
 function triggerFloorAnim() {
   el.svg.classList.remove('floor-enter');
   void el.svg.offsetWidth; // reflow to restart CSS animation
   el.svg.classList.add('floor-enter');
 }
+
+function renderSavedRooms() {
+  if (!el.savedRoomsSection) return;
+  const favNodes = state.favorites.map((id) => getNodeById(id)).filter(Boolean);
+  const recNodes = state.recent
+    .filter((id) => !state.favorites.includes(id))
+    .map((id) => getNodeById(id))
+    .filter(Boolean);
+
+  el.favoritesRow.hidden = favNodes.length === 0;
+  el.recentRow.hidden = recNodes.length === 0;
+  el.savedRoomsSection.hidden = favNodes.length === 0 && recNodes.length === 0;
+
+  const buildChips = (container, list, isFav) => {
+    container.innerHTML = '';
+    for (const n of list) {
+      const btn = document.createElement('button');
+      btn.className = 'saved-chip' + (isFav ? ' fav' : '');
+      btn.textContent = `${isFav ? '★ ' : ''}${n.code || n.label}`;
+      btn.title = `${n.label} (Floor ${floorLabel(n.floor)})`;
+      btn.addEventListener('click', () => {
+        haptic(12);
+        setEndNode(n.id);
+        if (state.startId) computeAndRenderRoute();
+      });
+      container.appendChild(btn);
+    }
+  };
+  buildChips(el.favoritesChips, favNodes, true);
+  buildChips(el.recentChips, recNodes, false);
+}
+
+function updateFavButton() {
+  if (!el.rcFavBtn || !state.selectedRoomId) return;
+  const isFav = state.favorites.includes(state.selectedRoomId);
+  el.rcFavBtn.textContent = isFav ? '★' : '☆';
+  el.rcFavBtn.classList.toggle('active', isFav);
+}
+
+el.rcFavBtn?.addEventListener('click', () => {
+  if (!state.selectedRoomId) return;
+  haptic(15);
+  const id = state.selectedRoomId;
+  if (state.favorites.includes(id)) {
+    state.favorites = state.favorites.filter((x) => x !== id);
+    showToast('Removed from Favorites', 1400);
+  } else {
+    state.favorites = [id, ...state.favorites].slice(0, 8);
+    showToast('Saved to Favorites ★', 1400);
+  }
+  saveLocalLists();
+  updateFavButton();
+  renderSavedRooms();
+});
 
 function openRoomCard(room) {
   state.selectedRoomId = room.id;
@@ -831,6 +1031,7 @@ function openRoomCard(room) {
   el.rcTitle.textContent = room.label;
   el.rcMeta.textContent = room.wingName || '';
   el.roomCard.hidden = false;
+  updateFavButton();
   // Temporarily hide floating step card so they don't overlap
   el.floatingStepCard.hidden = true;
   if (window.innerWidth <= 860) setSidebarCollapsed(true);
@@ -977,6 +1178,8 @@ function computeAndRenderRoute() {
 
   state.activeRoute = route;
   state.activeStepIndex = 0;
+  pushRecent(state.endId);
+  haptic(18);
 
   el.roomCard.hidden = true;
   el.directionsPanel.hidden = false;
@@ -1044,8 +1247,10 @@ function goToStep(index) {
   el.stepSub.textContent = step.sub;
 
   el.btnPrevStep.disabled = clamped === 0;
-  el.btnNextStep.textContent =
-    clamped === steps.length - 1 ? 'Done ✓' : 'Next Step →';
+  const isFinal = clamped === steps.length - 1;
+  el.btnNextStep.textContent = isFinal ? 'Done ✓' : 'Next Step →';
+  if (el.btnReverseRoute) el.btnReverseRoute.hidden = !isFinal;
+  if (el.stepControlsBar) el.stepControlsBar.classList.toggle('has-return', isFinal);
 
   // Highlight active row in list
   const rows = el.stepsList.querySelectorAll('.step-row');
@@ -1056,16 +1261,20 @@ function goToStep(index) {
 
   renderAll();
   focusCameraOnStep(step);
+  animateBeaconAlongStep(step);
 }
 
 function clearRoute() {
+  if (beaconAnimId) cancelAnimationFrame(beaconAnimId);
   state.activeRoute = null;
   state.activeStepIndex = 0;
+  setOffCenter(false);
   el.directionsPanel.hidden = true;
   el.floatingStepCard.hidden = true;
   el.legendPanel.hidden = false;
   el.btnClearRoute.hidden = true;
   syncBottomCardState();
+  renderSavedRooms();
   renderAll();
   const focus = state.startId ? getNodeById(state.startId) : null;
   if (focus) focusOnNode(focus, true);
@@ -1095,15 +1304,55 @@ el.toggleAccessible.addEventListener('change', (e) => {
   if (state.activeRoute) computeAndRenderRoute();
 });
 
-el.btnPrevStep.addEventListener('click', () => goToStep(state.activeStepIndex - 1));
+el.btnPrevStep.addEventListener('click', () => {
+  haptic(12);
+  goToStep(state.activeStepIndex - 1);
+});
 el.btnNextStep.addEventListener('click', () => {
   if (!state.activeRoute) return;
   if (state.activeStepIndex === state.activeRoute.steps.length - 1) {
+    haptic([18, 40, 28]);
     const dest = state.activeRoute.nodes[state.activeRoute.nodes.length - 1];
     clearRoute();
     showToast(`Arrived at ${dest?.label || 'destination'}! 🎉`);
   } else {
+    haptic(12);
     goToStep(state.activeStepIndex + 1);
+  }
+});
+
+// One-tap Return / Reverse route from final arrival step
+el.btnReverseRoute?.addEventListener('click', () => {
+  if (!state.startId || !state.endId) return;
+  haptic(16);
+  const oldStart = state.startId;
+  setStartNode(state.endId);
+  setEndNode(oldStart);
+  computeAndRenderRoute();
+  showToast('Route reversed — heading back!', 1800);
+});
+
+// One-tap Share route link (native share sheet on mobile, clipboard on desktop)
+el.btnShareRoute?.addEventListener('click', async () => {
+  if (!state.startId || !state.endId) return;
+  haptic(14);
+  const shareUrl = `${window.location.origin}${window.location.pathname}?from=${encodeURIComponent(state.startId)}&to=${encodeURIComponent(state.endId)}`;
+  const dest = getNodeById(state.endId);
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: `HexNav Route to ${dest?.label || 'destination'}`,
+        text: `Follow this indoor route to ${dest?.label || 'destination'}`,
+        url: shareUrl,
+      });
+      return;
+    } catch {}
+  }
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    showToast('Route link copied to clipboard!');
+  } catch {
+    showToast(`Share: ?from=${state.startId}&to=${state.endId}`);
   }
 });
 
@@ -1210,27 +1459,59 @@ el.btnViewMode.addEventListener('click', () => {
   el.viewModeLabel.textContent = state.isometric ? '2.5D' : '2D';
 });
 
-// QR Code Anchors Modal
-function renderQrList() {
+// Lazy-load qrcode-generator once so initial page load stays tiny
+let qrLibPromise = null;
+function loadQrLib() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  if (qrLibPromise) return qrLibPromise;
+  qrLibPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+    s.onload = () => resolve(window.qrcode);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+  return qrLibPromise;
+}
+
+// QR Code Anchors Modal with real printable vector QR codes
+async function renderQrList() {
   el.qrList.innerHTML = '';
   const anchors = state.building.qrAnchors || [];
+  let qrFactory = null;
+  try {
+    qrFactory = await loadQrLib();
+  } catch {}
+
   for (const id of anchors) {
     const node = getNodeById(id);
     if (!node) continue;
     const url = `${window.location.origin}${window.location.pathname}?from=${encodeURIComponent(id)}`;
+    let thumbHtml = `<div class="qr-thumb" aria-hidden="true"><span style="font-size:10px;color:#0f172a;font-weight:700">QR</span></div>`;
+    if (qrFactory) {
+      const qr = qrFactory(0, 'M');
+      qr.addData(url);
+      qr.make();
+      thumbHtml = `<div class="qr-thumb">${qr.createSvgTag({ cellSize: 2, margin: 0, scalable: true })}</div>`;
+    }
+
     const row = document.createElement('div');
     row.className = 'qr-item';
     row.innerHTML = `
-      <div class="qr-item-info">
-        <strong>${node.label} (Floor ${floorLabel(node.floor)})</strong>
-        <span>?from=${id}</span>
+      <div class="qr-item-with-code">
+        ${thumbHtml}
+        <div class="qr-item-info">
+          <strong>${node.label} (Floor ${floorLabel(node.floor)})</strong>
+          <span>?from=${id}</span>
+        </div>
       </div>
-      <div style="display:flex;gap:6px;">
-        <button class="btn btn-outline btn-sm" data-copy="${url}">Copy URL</button>
-        <button class="btn btn-primary btn-sm" data-sim="${id}">Simulate Scan</button>
+      <div class="qr-btn-group" style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" data-copy="${url}">Copy</button>
+        <button class="btn btn-primary btn-sm" data-sim="${id}">Simulate</button>
       </div>
     `;
     row.querySelector('[data-copy]').addEventListener('click', async () => {
+      haptic(12);
       try {
         await navigator.clipboard.writeText(url);
         showToast('Anchor URL copied!');
@@ -1239,11 +1520,13 @@ function renderQrList() {
       }
     });
     row.querySelector('[data-sim]').addEventListener('click', () => {
+      haptic(18);
       setStartNode(id);
       state.currentFloor = node.floor;
       el.qrModal.hidden = true;
       showToast(`QR scanned: Located at ${node.label}`);
       renderAll();
+      focusOnNode(node, true);
     });
     el.qrList.appendChild(row);
   }
@@ -1257,20 +1540,144 @@ el.qrModalClose.addEventListener('click', () => (el.qrModal.hidden = true));
 el.qrModal.addEventListener('click', (e) => {
   if (e.target === el.qrModal) el.qrModal.hidden = true;
 });
+el.btnPrintQrs?.addEventListener('click', () => window.print());
+
+// Live Camera QR Code Scanner (native BarcodeDetector API)
+let scannerStream = null;
+let scannerRaf = null;
+
+function stopQrScanner() {
+  if (scannerRaf) {
+    cancelAnimationFrame(scannerRaf);
+    scannerRaf = null;
+  }
+  if (scannerStream) {
+    scannerStream.getTracks().forEach((t) => t.stop());
+    scannerStream = null;
+  }
+  if (el.scannerModal) el.scannerModal.hidden = true;
+}
+
+async function openQrScanner() {
+  el.qrModal.hidden = true;
+  el.scannerModal.hidden = false;
+  el.scannerStatus.textContent = 'Starting camera…';
+
+  if (!('mediaDevices' in navigator) || !navigator.mediaDevices.getUserMedia) {
+    el.scannerStatus.textContent = 'Camera unavailable in this browser. Open your phone camera app to scan any HexNav QR sticker.';
+    return;
+  }
+  if (!('BarcodeDetector' in window)) {
+    el.scannerStatus.textContent = 'In-app scanning requires Chrome/Edge. You can scan any HexNav QR directly with your phone camera!';
+    return;
+  }
+
+  try {
+    scannerStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' },
+    });
+    el.scannerVideo.srcObject = scannerStream;
+    await el.scannerVideo.play();
+    el.scannerStatus.textContent = 'Point camera at a HexNav location QR code…';
+
+    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+    const scanLoop = async () => {
+      if (!scannerStream) return;
+      try {
+        const codes = await detector.detect(el.scannerVideo);
+        if (codes.length > 0) {
+          const raw = codes[0].rawValue || '';
+          let nodeId = raw;
+          try {
+            const u = new URL(raw);
+            nodeId = u.searchParams.get('from') || raw;
+          } catch {}
+          const found = getNodeById(nodeId);
+          if (found) {
+            haptic([18, 40, 20]);
+            stopQrScanner();
+            setStartNode(found.id);
+            state.currentFloor = found.floor;
+            renderAll();
+            focusOnNode(found, true);
+            showToast(`Located at ${found.label}!`);
+            return;
+          }
+          el.scannerStatus.textContent = 'QR recognized, but not a matching room in this building.';
+        }
+      } catch {}
+      scannerRaf = requestAnimationFrame(scanLoop);
+    };
+    scannerRaf = requestAnimationFrame(scanLoop);
+  } catch {
+    el.scannerStatus.textContent = 'Camera permission denied. Allow camera access or use Simulate in QR Codes.';
+  }
+}
+
+el.btnScanQr?.addEventListener('click', openQrScanner);
+el.btnOpenScannerFromModal?.addEventListener('click', openQrScanner);
+el.scannerModalClose?.addEventListener('click', stopQrScanner);
+el.scannerModal?.addEventListener('click', (e) => {
+  if (e.target === el.scannerModal) stopQrScanner();
+});
 
 /* =========================================================
- * Dev Graph Editor (for real PDF floorplan onboarding)
+ * Dev Graph Editor (ready for 8-floor PDF onboarding)
  * ========================================================= */
+function pushEditorSnapshot() {
+  state.editorHistory.push(JSON.stringify({
+    nodes: state.building.nodes,
+    edges: state.building.edges,
+    pxToMeters: state.building.meta?.pxToMeters ?? 0.16,
+  }));
+  if (state.editorHistory.length > 30) state.editorHistory.shift();
+}
+
+function undoEditor() {
+  if (!state.editorHistory.length) {
+    showToast('Nothing to undo.');
+    return;
+  }
+  const snap = JSON.parse(state.editorHistory.pop());
+  state.building.nodes = snap.nodes;
+  state.building.edges = snap.edges;
+  if (state.building.meta) state.building.meta.pxToMeters = snap.pxToMeters;
+  updateEditorScaleReadout();
+  renderGraphDebug();
+  updateStatsBadge();
+  showToast('Undid last change');
+}
+
+function updateEditorFloorSelect() {
+  if (!el.editorTargetFloor) return;
+  el.editorTargetFloor.innerHTML = '';
+  for (const f of state.building.floors) {
+    const opt = document.createElement('option');
+    opt.value = f.level;
+    opt.textContent = `${f.name}`;
+    el.editorTargetFloor.appendChild(opt);
+  }
+}
+
+function updateEditorScaleReadout() {
+  if (!el.editorScaleReadout) return;
+  const s = state.building.meta?.pxToMeters ?? 0.16;
+  el.editorScaleReadout.textContent = `Scale: ${s.toFixed(3)} m/px`;
+}
+
 function toggleEditor(open) {
   state.editorOpen = open;
   state.editorEdgeFrom = null;
+  state.calibratePt1 = null;
   el.editorPanel.hidden = !open;
   el.btnEditor.classList.toggle('active', open);
   el.viewport.classList.toggle('editor-active', open);
   if (open) {
     setSidebarCollapsed(false);
+    updateEditorFloorSelect();
+    updateEditorScaleReadout();
     el.legendPanel.hidden = true;
-    showToast('Editor mode: click map to place nodes, or upload your PDF floorplan SVG/PNG.', 4000);
+    showToast('Editor mode: add nodes, link shafts, calibrate scale, or export JSON.', 3600);
   } else if (!state.activeRoute) {
     el.legendPanel.hidden = false;
   }
@@ -1279,22 +1686,97 @@ function toggleEditor(open) {
 
 el.btnEditor.addEventListener('click', () => toggleEditor(!state.editorOpen));
 el.btnCloseEditor.addEventListener('click', () => toggleEditor(false));
+el.btnEditorUndo?.addEventListener('click', undoEditor);
+
+window.addEventListener('keydown', (e) => {
+  if (state.editorOpen && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    undoEditor();
+  }
+});
+
+el.btnAddFloor?.addEventListener('click', () => {
+  const nextLevel = state.building.floors.length
+    ? Math.max(...state.building.floors.map((f) => f.level)) + 1
+    : 0;
+  const code = nextLevel === 0 ? 'G' : String(nextLevel);
+  state.building.floors.push({
+    level: nextLevel,
+    code,
+    name: nextLevel === 0 ? 'Ground Floor (G)' : `Floor ${nextLevel}`,
+    subtitle: 'Custom PDF Floorplan',
+    wings: [],
+    bridges: [],
+    rooms: [],
+  });
+  state.currentFloor = nextLevel;
+  updateEditorFloorSelect();
+  renderAll();
+  showToast(`Added Floor ${code} (${state.building.floors.length} floors total)`);
+});
+
+el.btnDelFloor?.addEventListener('click', () => {
+  if (state.building.floors.length <= 1) {
+    showToast('Must keep at least 1 floor.');
+    return;
+  }
+  const fl = state.currentFloor;
+  pushEditorSnapshot();
+  state.building.floors = state.building.floors.filter((f) => f.level !== fl);
+  const removedIds = new Set(state.building.nodes.filter((n) => n.floor === fl).map((n) => n.id));
+  state.building.nodes = state.building.nodes.filter((n) => n.floor !== fl);
+  state.building.edges = state.building.edges.filter(
+    (e) => !removedIds.has(e.from) && !removedIds.has(e.to)
+  );
+  state.currentFloor = state.building.floors[0].level;
+  updateEditorFloorSelect();
+  renderAll();
+  showToast(`Removed Floor ${fl}`);
+});
 
 document.querySelectorAll('[data-editor-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.editorMode = btn.dataset.editorMode;
     state.editorEdgeFrom = null;
+    state.calibratePt1 = null;
     document.querySelectorAll('[data-editor-mode]').forEach((b) => {
       b.classList.toggle('active', b === btn);
     });
+    if (el.editorVerticalOpts) {
+      el.editorVerticalOpts.hidden = state.editorMode !== 'vertical';
+    }
+    if (state.editorMode === 'calibrate') {
+      showToast('Click Point 1 on the map to calibrate real-world scale.');
+    }
     renderGraphDebug();
   });
 });
 
 el.svg.addEventListener('click', (e) => {
   if (!state.editorOpen) return;
-  if (state.editorMode !== 'node') return;
   const pt = screenToSvgCoords(e.clientX, e.clientY);
+
+  if (state.editorMode === 'calibrate') {
+    if (!state.calibratePt1) {
+      state.calibratePt1 = pt;
+      showToast('Now click Point 2 on the map.');
+    } else {
+      const pxDist = Math.hypot(pt.x - state.calibratePt1.x, pt.y - state.calibratePt1.y);
+      const raw = prompt('Enter real-world distance between those two points (in meters):', '20');
+      const meters = parseFloat(raw);
+      if (meters > 0 && pxDist > 1) {
+        pushEditorSnapshot();
+        state.building.meta.pxToMeters = meters / pxDist;
+        updateEditorScaleReadout();
+        showToast(`Scale calibrated: ${(meters / pxDist).toFixed(3)} m/px`);
+      }
+      state.calibratePt1 = null;
+    }
+    return;
+  }
+
+  if (state.editorMode !== 'node') return;
+  pushEditorSnapshot();
   const type = el.editorNodeType.value;
   const customLabel = el.editorNodeLabel.value.trim();
   const id = `F${state.currentFloor}_N${Date.now().toString(36).slice(-4)}`;
@@ -1319,6 +1801,7 @@ function handleEditorNodeClick(node) {
       state.editorEdgeFrom = node.id;
       showToast(`Selected ${node.label} — click another node to connect.`);
     } else if (state.editorEdgeFrom !== node.id) {
+      pushEditorSnapshot();
       const a = getNodeById(state.editorEdgeFrom);
       const w = Math.max(1, Math.round(Math.hypot(a.x - node.x, a.y - node.y) * 10) / 10);
       state.building.edges.push({ from: a.id, to: node.id, weight: w });
@@ -1330,7 +1813,38 @@ function handleEditorNodeClick(node) {
     }
     renderGraphDebug();
     updateStatsBadge();
+  } else if (state.editorMode === 'vertical') {
+    const targetFloor = parseInt(el.editorTargetFloor?.value, 10);
+    if (Number.isNaN(targetFloor) || targetFloor === node.floor) {
+      showToast('Choose a different target floor first.');
+      return;
+    }
+    // Find nearest node of same type (elevator/stairs) on the target floor
+    const candidates = state.building.nodes.filter(
+      (n) => n.floor === targetFloor && (n.type === 'elevator' || n.type === 'stairs')
+    );
+    if (!candidates.length) {
+      showToast(`No lift/stair node found on Floor ${floorLabel(targetFloor)}.`);
+      return;
+    }
+    candidates.sort(
+      (a, b) =>
+        Math.hypot(a.x - node.x, a.y - node.y) - Math.hypot(b.x - node.x, b.y - node.y)
+    );
+    const match = candidates[0];
+    pushEditorSnapshot();
+    const vType = node.type === 'elevator' ? 'elevator' : 'stairs';
+    state.building.edges.push({
+      from: node.id,
+      to: match.id,
+      vertical: vType,
+      weight: vType === 'elevator' ? 220 : 190,
+    });
+    showToast(`Linked ${node.label} ↔ ${match.label} (${vType})!`);
+    renderGraphDebug();
+    updateStatsBadge();
   } else if (state.editorMode === 'delete') {
+    pushEditorSnapshot();
     state.building.nodes = state.building.nodes.filter((n) => n.id !== node.id);
     state.building.edges = state.building.edges.filter(
       (e) => e.from !== node.id && e.to !== node.id
@@ -1411,6 +1925,7 @@ function init() {
   }
 
   syncBottomCardState();
+  renderSavedRooms();
   renderAll();
   // Focus immediately on the user's current location (or Main Entrance by default)
   const startNode = state.startId ? getNodeById(state.startId) : null;

@@ -44,9 +44,13 @@
           <span class="icon">◫</span>
           <span class="btn-label" id="view-mode-label">2D</span>
         </button>
+        <button id="btn-scan-qr" class="btn btn-ghost" title="Scan QR code with camera">
+          <span class="icon">▣</span>
+          <span class="btn-label">Scan</span>
+        </button>
         <button id="btn-qr" class="btn btn-ghost" title="QR code deep-link anchors">
           <span class="icon">⊞</span>
-          <span class="btn-label">QR Anchors</span>
+          <span class="btn-label">QR Codes</span>
         </button>
         <button id="btn-editor" class="btn btn-ghost" title="Open Graph Editor to prepare real PDF floorplans">
           <span class="icon">✎</span>
@@ -116,6 +120,18 @@
             <button class="chip" data-quick-type="stairs">Nearest Stairs</button>
             <button class="chip chip-accent" data-quick-demo="true">Demo Route</button>
           </div>
+
+          <!-- Favorites & Recent Destinations (localStorage) -->
+          <div id="saved-rooms-section" class="saved-rooms" hidden>
+            <div id="favorites-row" class="saved-row" hidden>
+              <span class="saved-label">★ Saved</span>
+              <div id="favorites-chips" class="saved-chips"></div>
+            </div>
+            <div id="recent-row" class="saved-row" hidden>
+              <span class="saved-label">Recent</span>
+              <div id="recent-chips" class="saved-chips"></div>
+            </div>
+          </div>
         </section>
 
         <!-- Route Summary (Compact Overview in Sidebar) -->
@@ -172,8 +188,20 @@
           </p>
           <div class="editor-modes">
             <button class="btn btn-sm active" data-editor-mode="node">Add Node</button>
-            <button class="btn btn-sm" data-editor-mode="edge">Connect Edge</button>
+            <button class="btn btn-sm" data-editor-mode="edge">Edge</button>
+            <button class="btn btn-sm" data-editor-mode="vertical">Lift/Stair Link</button>
+            <button class="btn btn-sm" data-editor-mode="calibrate">Scale</button>
             <button class="btn btn-sm" data-editor-mode="delete">Delete</button>
+            <button class="btn btn-sm" id="btn-editor-undo" title="Undo last edit (Ctrl+Z)">↶ Undo</button>
+          </div>
+          <div class="editor-floor-mgmt">
+            <button class="btn btn-outline btn-sm" id="btn-add-floor">+ Floor</button>
+            <button class="btn btn-outline btn-sm" id="btn-del-floor">− Floor</button>
+            <span id="editor-scale-readout" class="muted-small" style="margin-left:auto">Scale: 0.16 m/px</span>
+          </div>
+          <div class="editor-field" id="editor-vertical-opts" hidden>
+            <label for="editor-target-floor">Link Vertical Shaft To Floor</label>
+            <select id="editor-target-floor"></select>
           </div>
           <div class="editor-field">
             <label for="editor-node-type">New Node Type</label>
@@ -272,6 +300,11 @@
           </svg>
         </div>
 
+        <!-- Smart Recenter Pill (appears when user pans off-route during navigation) -->
+        <button id="btn-recenter" class="recenter-pill" hidden>
+          <span>◎</span> Recenter
+        </button>
+
         <!-- Floating Instruction Popup on Map (Next/Prev right beside the route!) -->
         <div id="floating-step-card" class="floating-step-card" hidden>
           <div class="fsc-progress-track">
@@ -281,6 +314,7 @@
             <span id="step-badge" class="step-badge">Step 1 of 1</span>
             <div class="step-meta-right">
               <span id="step-floor-tag" class="floor-tag">Floor G</span>
+              <button id="btn-share-route" class="fsc-close" title="Share route link" aria-label="Share route link">↗</button>
               <button id="btn-close-step-card" class="fsc-close" title="Close directions" aria-label="Close directions">×</button>
             </div>
           </div>
@@ -291,8 +325,9 @@
               <p id="step-sub" class="step-sub">Ground Floor</p>
             </div>
           </div>
-          <div class="step-controls">
+          <div class="step-controls" id="step-controls-bar">
             <button id="btn-prev-step" class="btn btn-outline btn-sm">← Prev</button>
+            <button id="btn-reverse-route" class="btn btn-outline btn-sm" hidden title="Navigate back to start">⇄ Return</button>
             <button id="btn-next-step" class="btn btn-primary btn-sm">Next Step →</button>
           </div>
         </div>
@@ -303,6 +338,7 @@
           <div class="room-card-header">
             <span id="rc-type-badge" class="type-badge">Classroom</span>
             <span id="rc-floor" class="muted-small">Floor G</span>
+            <button id="rc-fav-btn" class="fav-star-btn" title="Save to favorites" aria-label="Save to favorites">☆</button>
           </div>
           <h3 id="rc-title">Room G01</h3>
           <p id="rc-meta" class="muted-small">West Hex Wing</p>
@@ -319,13 +355,32 @@
   <div id="qr-modal" class="modal-backdrop" hidden>
     <div class="modal-card">
       <div class="panel-header">
-        <h2>QR Code Anchor Simulator</h2>
+        <h2>Printable QR Code Anchors</h2>
         <button id="qr-modal-close" class="icon-close" aria-label="Close modal">×</button>
       </div>
       <p class="hint-text">
-        Indoors without GPS, print QR codes at key landmarks. Scanning opens this app directly at that node (e.g., <code>?from=F0_ENT_MAIN</code>).
+        Print and stick these QR codes at entrances, lifts, or stairwells. Scanning opens this app directly at that exact landmark (e.g., <code>?from=F0_ENT_MAIN</code>).
       </p>
+      <div class="qr-modal-actions">
+        <button id="btn-open-scanner-from-modal" class="btn btn-primary btn-sm">▣ Scan a QR Code</button>
+        <button id="btn-print-qrs" class="btn btn-outline btn-sm">⎙ Print Sheet</button>
+      </div>
       <div id="qr-list" class="qr-list"></div>
+    </div>
+  </div>
+
+  <!-- Live QR Camera Scanner Modal -->
+  <div id="scanner-modal" class="modal-backdrop" hidden>
+    <div class="modal-card scanner-card">
+      <div class="panel-header">
+        <h2>Scan Location QR Code</h2>
+        <button id="scanner-modal-close" class="icon-close" aria-label="Close scanner">×</button>
+      </div>
+      <div class="scanner-viewport">
+        <video id="scanner-video" playsinline muted autoplay></video>
+        <div class="scanner-reticle" aria-hidden="true"></div>
+      </div>
+      <p id="scanner-status" class="hint-text" style="text-align:center">Starting camera…</p>
     </div>
   </div>
 

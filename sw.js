@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hexnav-v2';
+const CACHE_NAME = 'hexnav-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -45,3 +45,4 @@ self.addEventListener('fetch', (event) => {
       .catch(() => caches.match(event.request))
   );
 });
+

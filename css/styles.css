@@ -1344,6 +1344,285 @@ code {
   color: var(--text-muted);
 }
 
+/* Saved Favorites & Recent Destinations */
+.saved-rooms {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.saved-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.saved-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+  min-width: 48px;
+}
+
+.saved-chips {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.saved-chip {
+  flex-shrink: 0;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.saved-chip:hover {
+  border-color: #60a5fa;
+  background: rgba(59, 130, 246, 0.18);
+  color: #fff;
+}
+
+.saved-chip.fav {
+  border-color: rgba(250, 204, 21, 0.45);
+  background: rgba(250, 204, 21, 0.1);
+  color: #fde68a;
+}
+
+.fav-star-btn {
+  margin-left: auto;
+  margin-right: 22px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.15s ease;
+}
+
+.fav-star-btn:hover {
+  transform: scale(1.22);
+}
+
+.fav-star-btn.active {
+  color: #facc15;
+}
+
+/* Recenter Pill */
+.recenter-pill {
+  position: absolute;
+  bottom: 185px;
+  left: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  background: rgba(15, 23, 42, 0.94);
+  color: #7dd3fc;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 999px;
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.68);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  z-index: 23;
+  animation: popIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.recenter-pill:hover {
+  background: rgba(14, 165, 233, 0.22);
+  color: #fff;
+}
+
+.step-controls.has-return {
+  grid-template-columns: 0.9fr 1.1fr 1.1fr;
+}
+
+/* Multi-floor vertical progress track on floor switcher */
+.floor-switcher.has-multi-route::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 22px;
+  bottom: 22px;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f59e0b, #38bdf8);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.floor-btn.in-route-path {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.floor-btn .route-dir-badge {
+  position: absolute;
+  left: -9px;
+  font-size: 9px;
+  color: #fbbf24;
+  font-weight: 800;
+}
+
+/* Animated directional chevrons flowing along route */
+.route-line-chevrons {
+  fill: none;
+  stroke: #e0f2fe;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 2 18;
+  animation: chevronFlow 0.9s linear infinite;
+  opacity: 0.92;
+}
+
+@keyframes chevronFlow {
+  from { stroke-dashoffset: 20; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Editor Floor Management */
+.editor-floor-mgmt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Printable QR Codes & Camera Scanner */
+.qr-modal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.qr-item-with-code {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.qr-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 8px;
+  background: #fff;
+  padding: 5px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.qr-thumb img,
+.qr-thumb svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.scanner-card {
+  max-width: 420px;
+}
+
+.scanner-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: #020617;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+}
+
+#scanner-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scanner-reticle {
+  position: absolute;
+  inset: 18%;
+  border: 2.5px solid #38bdf8;
+  border-radius: 16px;
+  box-shadow: 0 0 0 999px rgba(2, 6, 23, 0.45);
+  animation: reticlePulse 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes reticlePulse {
+  0%, 100% { border-color: #38bdf8; opacity: 0.9; }
+  50% { border-color: #f59e0b; opacity: 1; }
+}
+
+@media (max-width: 860px) {
+  .recenter-pill {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(186px + env(safe-area-inset-bottom));
+    animation: none;
+  }
+}
+
+/* Clean Printable QR Sheet */
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    overflow: visible !important;
+  }
+  .app-shell, .modal-backdrop > .modal-card > .panel-header, .qr-modal-actions, .hint-text, .qr-btn-group {
+    display: none !important;
+  }
+  .modal-backdrop {
+    position: static !important;
+    background: #fff !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  .modal-card {
+    max-width: none !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+  .qr-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 16px !important;
+  }
+  .qr-item {
+    border: 1px solid #cbd5e1 !important;
+    background: #fff !important;
+    color: #000 !important;
+    break-inside: avoid;
+  }
+  .qr-thumb {
+    width: 110px !important;
+    height: 110px !important;
+    border: 1px solid #e2e8f0;
+  }
+}
+
+/* Responsive styles begin below */
 /* Mobile-First Responsive Experience */
 @media (max-width: 860px) {
   .app-shell {
